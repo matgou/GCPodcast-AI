@@ -1,0 +1,222 @@
+import { GoogleGenAI, Modality } from "@google/genai";
+import { NewsItem, AppSettings } from "../types";
+
+// Helper to decode Base64 to ArrayBuffer (Raw PCM)
+const decodeBase64ToArrayBuffer = (base64: string): ArrayBuffer => {
+  const binaryString = window.atob(base64);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes.buffer;
+};
+
+// Helper to decode raw PCM audio data (16-bit, 24kHz, Mono)
+export const decodeAudioData = async (
+  base64: string,
+  audioContext: AudioContext
+): Promise<AudioBuffer> => {
+  const arrayBuffer = decodeBase64ToArrayBuffer(base64);
+  const dataInt16 = new Int16Array(arrayBuffer);
+  const sampleRate = 24000;
+  const numChannels = 1;
+  
+  const frameCount = dataInt16.length / numChannels;
+  const buffer = audioContext.createBuffer(numChannels, frameCount, sampleRate);
+
+  const channelData = buffer.getChannelData(0);
+  for (let i = 0; i < frameCount; i++) {
+    // Normalize 16-bit integer to float [-1.0, 1.0]
+    channelData[i] = dataInt16[i] / 32768.0;
+  }
+  
+  return buffer;
+};
+
+// Helper to encode AudioBuffer to WAV Blob for download
+export const bufferToWavBlob = (audioBuffer: AudioBuffer): Blob => {
+  const numOfChannels = audioBuffer.numberOfChannels;
+  const sampleRate = audioBuffer.sampleRate;
+  const format = 1; // PCM
+  const bitDepth = 16;
+  
+  const dataLength = audioBuffer.length * numOfChannels * 2;
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+  
+  const writeString = (view: DataView, offset: number, string: string) => {
+    for (let i = 0; i < string.length; i++) {
+      view.setUint8(offset + i, string.charCodeAt(i));
+    }
+  };
+
+  // RIFF identifier
+  writeString(view, 0, 'RIFF');
+  // RIFF chunk length
+  view.setUint32(4, 36 + dataLength, true);
+  // RIFF type
+  writeString(view, 8, 'WAVE');
+  // format chunk identifier
+  writeString(view, 12, 'fmt ');
+  // format chunk length
+  view.setUint32(16, 16, true);
+  // sample format (raw)
+  view.setUint16(20, format, true);
+  // channel count
+  view.setUint16(22, numOfChannels, true);
+  // sample rate
+  view.setUint32(24, sampleRate, true);
+  // byte rate (sample rate * block align)
+  view.setUint32(28, sampleRate * numOfChannels * 2, true);
+  // block align (channel count * bytes per sample)
+  view.setUint16(32, numOfChannels * 2, true);
+  // bits per sample
+  view.setUint16(34, bitDepth, true);
+  // data chunk identifier
+  writeString(view, 36, 'data');
+  // data chunk length
+  view.setUint32(40, dataLength, true);
+
+  // Write the PCM samples
+  const channelData = audioBuffer.getChannelData(0); // Assuming mono for simplicity
+  let offset = 44;
+  for (let i = 0; i < channelData.length; i++) {
+    const sample = Math.max(-1, Math.min(1, channelData[i]));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+    offset += 2;
+  }
+
+  return new Blob([view], { type: 'audio/wav' });
+};
+
+// Initialize GenAI Client
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+/**
+ * Step 1: Search for the latest GCP News
+ */
+export const searchGCPNews = async (topic: string, model: string = "gemini-2.5-flash"): Promise<{ summary: string; sources: NewsItem[] }> => {
+  const searchPrompt = `Trouve les 3 actualités les plus récentes et importantes concernant "Google Cloud Platform" et le "Google Cloud Blog" sur le sujet: "${topic}". 
+  Concentre-toi sur les annonces produits, les mises à jour techniques et les articles de blog officiels de la semaine passée.
+  Si le sujet est "Général", cherche les news les plus impactantes.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: model,
+      contents: searchPrompt,
+      config: {
+        tools: [{ googleSearch: {} }],
+      },
+    });
+
+    const text = response.text || "Aucune nouvelle trouvée.";
+    
+    // Extract sources from grounding metadata if available
+    const sources: NewsItem[] = [];
+    const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    
+    if (chunks) {
+      chunks.forEach((chunk) => {
+        if (chunk.web?.uri && chunk.web?.title) {
+          sources.push({
+            title: chunk.web.title,
+            uri: chunk.web.uri,
+            source: "Google Search"
+          });
+        }
+      });
+    }
+
+    return { summary: text, sources };
+  } catch (error) {
+    console.error("Error searching news:", error);
+    throw new Error("Impossible de récupérer les actualités. Vérifiez votre clé API ou réessayez.");
+  }
+};
+
+/**
+ * Step 2: Generate a Podcast Script from the news
+ */
+export const generatePodcastScript = async (newsSummary: string, settings?: AppSettings): Promise<string> => {
+  const model = settings?.model || "gemini-2.5-flash";
+  
+  let scriptPrompt = `
+    Tu es un producteur de podcast expert en tech.
+    Voici un résumé des dernières actualités Google Cloud :
+    ${newsSummary}
+
+    Tâche : Écris un script de podcast court, dynamique et engageant en FRANÇAIS.
+    Le format est une conversation entre deux animateurs :
+    1. Marc (Expert cloud, enthousiaste)
+    2. Sophie (Journaliste tech, curieuse, pose les bonnes questions)
+
+    Structure :
+    - Intro rapide (jingle vocal, bienvenue).
+    - Discussion des 2 ou 3 points clés des news fournies.
+    - Conclusion rapide.
+
+    Format de sortie :
+    Écris le texte directement comme un dialogue théâtral.
+    Utilise "Marc:" et "Sophie:" pour indiquer qui parle.
+    Le ton doit être conversationnel, pas de lecture de liste à puces.
+    N'inclus PAS de didascalies comme (rires) ou [musique], seulement le texte parlé.
+  `;
+
+  if (settings?.customInstructions) {
+    scriptPrompt += `\n\nINSTRUCTIONS SUPPLÉMENTAIRES IMPORTANTES DE L'UTILISATEUR :\n${settings.customInstructions}`;
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: model,
+      contents: scriptPrompt,
+    });
+    return response.text || "";
+  } catch (error) {
+    console.error("Error generating script:", error);
+    throw new Error("Impossible de générer le script.");
+  }
+};
+
+/**
+ * Step 3: Convert Script to Audio (Multi-speaker TTS)
+ */
+export const generatePodcastAudio = async (script: string): Promise<string> => {
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash-preview-tts",
+      contents: [{ parts: [{ text: script }] }],
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          multiSpeakerVoiceConfig: {
+            speakerVoiceConfigs: [
+              {
+                speaker: 'Marc', 
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Fenrir' } 
+                }
+              },
+              {
+                speaker: 'Sophie',
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Puck' } 
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      throw new Error("No audio data received");
+    }
+    return base64Audio;
+  } catch (error) {
+    console.error("Error generating audio:", error);
+    throw new Error("Impossible de générer l'audio.");
+  }
+};

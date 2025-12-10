@@ -1,0 +1,5 @@
+{
+  "name": "GCPodcast AI",
+  "description": "Un générateur de podcast intelligent qui résume les dernières actualités de Google Cloud Platform en audio.",
+  "requestFramePermissions": []
+}
