@@ -97,9 +97,23 @@ const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
  * Step 1: Search for the latest GCP News
  */
 export const searchGCPNews = async (topic: string, model: string = "gemini-2.5-flash"): Promise<{ summary: string; sources: NewsItem[] }> => {
-  const searchPrompt = `Trouve les 3 actualités les plus récentes et importantes concernant "Google Cloud Platform" et le "Google Cloud Blog" sur le sujet: "${topic}". 
-  Concentre-toi sur les annonces produits, les mises à jour techniques et les articles de blog officiels de la semaine passée.
-  Si le sujet est "Général", cherche les news les plus impactantes.`;
+  // Updated prompt to specifically target release notes and increase count to 5-10
+  const searchPrompt = `
+  Agis comme un expert technique Google Cloud.
+  TACHE : Effectue une recherche ciblée pour identifier entre 5 et 10 actualités techniques récentes (cette semaine ou semaine dernière).
+  Sujet : "${topic}".
+
+  SOURCES OBLIGATOIRES (Check impératif) :
+  1. **Google Cloud Release Notes** (https://cloud.google.com/release-notes) : C'est la source de vérité. Cherche les mises à jour "GA" et "Preview" des 7-14 derniers jours.
+  2. Google Cloud Blog (https://cloud.google.com/blog/).
+
+  Critères de qualité :
+  - Trouve entre 5 et 10 points distincts.
+  - Priorise les annonces techniques (nouvelles instances, mises à jour GKE, BigQuery features, Security Command Center) sur les annonces marketing.
+  - Si le sujet est "Général", balaie les catégories principales (Compute, Data, AI, Security).
+  
+  Format de réponse : Liste les points avec leur titre technique et un bref résumé de leur utilité.
+  `;
 
   try {
     const response = await ai.models.generateContent({
@@ -142,25 +156,29 @@ export const generatePodcastScript = async (newsSummary: string, settings?: AppS
   const model = settings?.model || "gemini-2.5-flash";
   
   let scriptPrompt = `
-    Tu es un producteur de podcast expert en tech.
-    Voici un résumé des dernières actualités Google Cloud :
+    Tu es un Architecte Cloud Senior produisant une veille technique audio hebdomadaire.
+    Voici les éléments bruts (issus principalement des Release Notes et du Blog) :
     ${newsSummary}
 
-    Tâche : Écris un script de podcast court, dynamique et engageant en FRANÇAIS.
-    Le format est une conversation entre deux animateurs :
-    1. Marc (Expert cloud, enthousiaste)
-    2. Sophie (Journaliste tech, curieuse, pose les bonnes questions)
+    Tâche : Écris un script de podcast DÉTAILLÉ et TECHNIQUE en FRANÇAIS.
+    Cible : Des professionnels (DevSecOps, SRE, Architectes Solutions) qui veulent savoir ce qui a changé cette semaine en prod.
 
-    Structure :
-    - Intro rapide (jingle vocal, bienvenue).
-    - Discussion des 2 ou 3 points clés des news fournies.
-    - Conclusion rapide.
+    Intervenants :
+    1. Marc (Architecte Cloud Principal. Expert, voix posée, focus sur l'architecture et la stratégie).
+    2. Sophie (Lead Tech / SRE. Pragmatique, focus sur l'implémentation, la sécurité et l'opérabilité).
+
+    Directives STRICTES de contenu :
+    - COUVERTURE : Traite entre 5 et 10 news si disponibles. Ne t'arrête pas à 3.
+    - SOURCE : Mentionne explicitement si une info vient des "Release Notes" pour donner de la crédibilité.
+    - TON : Professionnel, dense et précis. Pas de "fluff" marketing.
+    - TECHNIQUE : Utilise le vocabulaire précis (ex: "Passage en GA de...", "Support de telle version de K8s...", "Nouvelle région...").
+    - STRUCTURE : 
+        1. Intro rapide (Sommaire dense).
+        2. Le "Core" : Enchaînement fluide des 5-10 news. Pour les plus importantes, explique l'impact (perf/cost/security). Pour les mineures, une mention rapide suffit ("À noter également...").
+        3. Conclusion rapide.
 
     Format de sortie :
-    Écris le texte directement comme un dialogue théâtral.
-    Utilise "Marc:" et "Sophie:" pour indiquer qui parle.
-    Le ton doit être conversationnel, pas de lecture de liste à puces.
-    N'inclus PAS de didascalies comme (rires) ou [musique], seulement le texte parlé.
+    Dialogue théâtral (Marc: / Sophie:). Pas de didascalies sonores. Uniquement le texte parlé.
   `;
 
   if (settings?.customInstructions) {

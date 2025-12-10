@@ -307,7 +307,7 @@ const App: React.FC = () => {
         )}
 
         {/* Script & Sources Section (Two columns) */}
-        {(state.status === 'ready' || state.status === 'scripting' || state.status === 'generating_audio') && (
+        {(state.status === 'ready' || state.status === 'scripting' || state.status === 'generating_audio' || state.status === 'searching') && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in duration-700">
                 
                 {/* News Sources */}
@@ -342,7 +342,7 @@ const App: React.FC = () => {
                              ))
                         ) : (
                             <div className="flex flex-col items-center justify-center h-full gap-2 opacity-50">
-                                <Loader2 className={`w-6 h-6 ${state.status === 'scripting' ? 'animate-spin' : ''}`} />
+                                <Loader2 className={`w-6 h-6 ${state.status === 'scripting' || state.status === 'searching' ? 'animate-spin' : ''}`} />
                                 <span>{state.status === 'searching' ? "En attente des news..." : "Génération du dialogue..."}</span>
                             </div>
                         )}
