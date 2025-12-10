@@ -11,6 +11,7 @@ export interface PodcastState {
   newsItems: NewsItem[];
   audioBuffer: AudioBuffer | null;
   script: string | null;
+  coverImage: string | null;
 }
 
 export interface AppSettings {

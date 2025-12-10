@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Download } from 'lucide-react';
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Download, Disc } from 'lucide-react';
 
 interface PlayerProps {
   audioBuffer: AudioBuffer | null;
   onDownload?: () => void;
+  coverImage?: string | null;
 }
 
-export const Player: React.FC<PlayerProps> = ({ audioBuffer, onDownload }) => {
+export const Player: React.FC<PlayerProps> = ({ audioBuffer, onDownload, coverImage }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -165,12 +166,25 @@ export const Player: React.FC<PlayerProps> = ({ audioBuffer, onDownload }) => {
   if (!audioBuffer) return null;
 
   return (
-    <div className="bg-slate-900 border border-slate-700 rounded-xl p-6 shadow-2xl w-full max-w-2xl mx-auto">
-       <div className="mb-6">
-        {renderVisualizer()}
+    <div className="bg-slate-900 border border-slate-700 rounded-xl p-6 shadow-2xl w-full max-w-2xl mx-auto flex flex-col md:flex-row gap-6 items-center">
+       
+       {/* Cover Art */}
+       <div className="shrink-0">
+          {coverImage ? (
+            <div className="w-32 h-32 md:w-40 md:h-40 rounded-xl overflow-hidden border border-slate-600 shadow-lg relative group">
+                <img src={coverImage} alt="Podcast Cover" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
+                <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors" />
+            </div>
+          ) : (
+             <div className="w-32 h-32 md:w-40 md:h-40 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center">
+                <Disc className={`w-12 h-12 text-slate-600 ${isPlaying ? 'animate-spin-slow' : ''}`} />
+             </div>
+          )}
        </div>
 
-      <div className="space-y-4">
+      <div className="space-y-4 w-full">
+        {renderVisualizer()}
+        
         {/* Progress Bar */}
         <div className="w-full bg-slate-700 rounded-full h-1.5 cursor-pointer relative">
           <div 
@@ -213,7 +227,7 @@ export const Player: React.FC<PlayerProps> = ({ audioBuffer, onDownload }) => {
             <button 
                 onClick={onDownload}
                 className="p-2 text-slate-400 hover:text-blue-400 transition-colors"
-                title="Télécharger le fichier WAV"
+                title="Télécharger en MP3"
             >
                 <Download size={20} />
             </button>

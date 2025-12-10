@@ -34,60 +34,47 @@ export const decodeAudioData = async (
   return buffer;
 };
 
-// Helper to encode AudioBuffer to WAV Blob for download
-export const bufferToWavBlob = (audioBuffer: AudioBuffer): Blob => {
-  const numOfChannels = audioBuffer.numberOfChannels;
+// Convert AudioBuffer to MP3 Blob using global lamejs
+export const bufferToMp3Blob = (audioBuffer: AudioBuffer): Blob => {
+  const channels = 1; // GenAI TTS is usually mono
   const sampleRate = audioBuffer.sampleRate;
-  const format = 1; // PCM
-  const bitDepth = 16;
+  const kbps = 128;
   
-  const dataLength = audioBuffer.length * numOfChannels * 2;
-  const buffer = new ArrayBuffer(44 + dataLength);
-  const view = new DataView(buffer);
-  
-  const writeString = (view: DataView, offset: number, string: string) => {
-    for (let i = 0; i < string.length; i++) {
-      view.setUint8(offset + i, string.charCodeAt(i));
-    }
-  };
-
-  // RIFF identifier
-  writeString(view, 0, 'RIFF');
-  // RIFF chunk length
-  view.setUint32(4, 36 + dataLength, true);
-  // RIFF type
-  writeString(view, 8, 'WAVE');
-  // format chunk identifier
-  writeString(view, 12, 'fmt ');
-  // format chunk length
-  view.setUint32(16, 16, true);
-  // sample format (raw)
-  view.setUint16(20, format, true);
-  // channel count
-  view.setUint16(22, numOfChannels, true);
-  // sample rate
-  view.setUint32(24, sampleRate, true);
-  // byte rate (sample rate * block align)
-  view.setUint32(28, sampleRate * numOfChannels * 2, true);
-  // block align (channel count * bytes per sample)
-  view.setUint16(32, numOfChannels * 2, true);
-  // bits per sample
-  view.setUint16(34, bitDepth, true);
-  // data chunk identifier
-  writeString(view, 36, 'data');
-  // data chunk length
-  view.setUint32(40, dataLength, true);
-
-  // Write the PCM samples
-  const channelData = audioBuffer.getChannelData(0); // Assuming mono for simplicity
-  let offset = 44;
-  for (let i = 0; i < channelData.length; i++) {
-    const sample = Math.max(-1, Math.min(1, channelData[i]));
-    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
-    offset += 2;
+  // Access global lamejs loaded via script tag
+  // @ts-ignore
+  if (!window.lamejs) {
+    console.error("Lamejs not loaded");
+    throw new Error("Erreur interne : Librairie MP3 non chargée.");
   }
 
-  return new Blob([view], { type: 'audio/wav' });
+  // @ts-ignore
+  const mp3encoder = new window.lamejs.Mp3Encoder(channels, sampleRate, kbps);
+  
+  // Convert Float32 [-1, 1] to Int16
+  const samples = audioBuffer.getChannelData(0);
+  const sampleBlock = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    sampleBlock[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+  }
+
+  const mp3Data = [];
+  const chunkSize = 1152; // Standard MP3 frame size
+  
+  for (let i = 0; i < sampleBlock.length; i += chunkSize) {
+    const chunk = sampleBlock.subarray(i, i + chunkSize);
+    const mp3buf = mp3encoder.encodeBuffer(chunk);
+    if (mp3buf.length > 0) {
+      mp3Data.push(mp3buf);
+    }
+  }
+  
+  const mp3buf = mp3encoder.flush();
+  if (mp3buf.length > 0) {
+    mp3Data.push(mp3buf);
+  }
+
+  return new Blob(mp3Data, { type: 'audio/mp3' });
 };
 
 // Initialize GenAI Client
@@ -238,3 +225,39 @@ export const generatePodcastAudio = async (script: string): Promise<string> => {
     throw new Error("Impossible de générer l'audio.");
   }
 };
+
+/**
+ * Step 4: Generate Podcast Cover Image (Nano Banana)
+ */
+export const generatePodcastCover = async (topic: string): Promise<string | null> => {
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash-image',
+        contents: {
+          parts: [
+            {
+              text: `A high quality, cinematic 3D render of a podcast cover art about "${topic}". 
+              Visual style: Futuristic, Google Cloud Platform color palette (Blue, Red, Yellow, Green), abstract data streams, server racks, cloud computing, minimalist, 4k resolution. 
+              No text on image.`
+            },
+          ],
+        },
+        config: {
+            imageConfig: {
+                aspectRatio: "1:1"
+            }
+        }
+      });
+      
+      for (const part of response.candidates?.[0]?.content?.parts || []) {
+        if (part.inlineData) {
+          const base64EncodeString = part.inlineData.data;
+          return `data:image/png;base64,${base64EncodeString}`;
+        }
+      }
+      return null;
+    } catch (error) {
+      console.error("Error generating image:", error);
+      return null;
+    }
+  };

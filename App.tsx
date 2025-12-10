@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Cloud, Radio, Loader2, Sparkles, AlertCircle, FileText, Upload, CheckCircle, Settings, X } from 'lucide-react';
-import { searchGCPNews, generatePodcastScript, generatePodcastAudio, decodeAudioData, bufferToWavBlob } from './services/geminiService';
+import { Cloud, Radio, Loader2, Sparkles, AlertCircle, FileText, Upload, CheckCircle, Settings, X, Image as ImageIcon } from 'lucide-react';
+import { searchGCPNews, generatePodcastScript, generatePodcastAudio, decodeAudioData, bufferToMp3Blob, generatePodcastCover } from './services/geminiService';
 import { PodcastState, AppSettings } from './types';
 import { Player } from './components/Player';
 import { NewsCard } from './components/NewsCard';
@@ -11,7 +11,8 @@ const App: React.FC = () => {
     uploadStatus: 'idle',
     newsItems: [],
     audioBuffer: null,
-    script: null
+    script: null,
+    coverImage: null
   });
   
   const [selectedTopic, setSelectedTopic] = useState("Général");
@@ -43,14 +44,14 @@ const App: React.FC = () => {
       errorMessage: undefined, 
       audioBuffer: null, 
       script: null, 
-      newsItems: [] 
+      newsItems: [],
+      coverImage: null
     }));
     
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({sampleRate: 24000});
 
     try {
-      // 1. Search (Use selected model for better understanding of query if needed, or stick to flash for speed)
-      // Using selected model for search as well ensures consistency in capability.
+      // 1. Search
       const { summary, sources } = await searchGCPNews(selectedTopic, settings.model);
       setState(prev => ({ 
         ...prev, 
@@ -66,14 +67,19 @@ const App: React.FC = () => {
         script: script
       }));
 
-      // 3. Audio
-      const base64Audio = await generatePodcastAudio(script);
+      // 3. Audio & Image (Parallel for efficiency)
+      const audioPromise = generatePodcastAudio(script);
+      const imagePromise = generatePodcastCover(selectedTopic);
+
+      const [base64Audio, coverImage] = await Promise.all([audioPromise, imagePromise]);
+      
       const audioBuffer = await decodeAudioData(base64Audio, audioContext);
 
       setState(prev => ({
         ...prev,
         status: 'ready',
-        audioBuffer
+        audioBuffer,
+        coverImage
       }));
 
     } catch (error: any) {
@@ -91,11 +97,12 @@ const App: React.FC = () => {
 
   const handleDownload = () => {
     if (!state.audioBuffer) return;
-    const wavBlob = bufferToWavBlob(state.audioBuffer);
-    const url = URL.createObjectURL(wavBlob);
+    // Changed to MP3 blob generation
+    const mp3Blob = bufferToMp3Blob(state.audioBuffer);
+    const url = URL.createObjectURL(mp3Blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `GCPodcast_${selectedTopic.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0,10)}.wav`;
+    link.download = `GCPodcast_${selectedTopic.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0,10)}.mp3`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -248,7 +255,7 @@ const App: React.FC = () => {
                                 <Loader2 className="w-5 h-5 animate-spin" />
                                 {state.status === 'searching' && "Recherche des news..."}
                                 {state.status === 'scripting' && "Rédaction du script..."}
-                                {state.status === 'generating_audio' && "Enregistrement..."}
+                                {state.status === 'generating_audio' && "Production (Audio & Cover)..."}
                             </>
                         )}
                     </button>
@@ -272,7 +279,12 @@ const App: React.FC = () => {
                     <h2 className="text-xl font-semibold text-white">Votre épisode est prêt</h2>
                 </div>
                 
-                <Player audioBuffer={state.audioBuffer} onDownload={handleDownload} />
+                {/* Pass coverImage to Player */}
+                <Player 
+                    audioBuffer={state.audioBuffer} 
+                    onDownload={handleDownload} 
+                    coverImage={state.coverImage} 
+                />
 
                 {/* Distribution Card */}
                 <div className="bg-slate-800/80 border border-slate-700 rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
